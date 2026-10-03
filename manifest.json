@@ -1,17 +1,29 @@
 {
   "manifest_version": 3,
   "name": "Save Image As Type",
-  "version": "3.0",
-  "description": "Right-click any image: convert to PNG/JPEG/WebP/BMP/ICO, resize with live preview, copy, color palette, QR code, reverse search, or ZIP every image on the page.",
-  "permissions": ["contextMenus", "activeTab", "scripting", "storage"],
-  "host_permissions": ["<all_urls>"],
+  "version": "3.1",
+  "description": "Right-click any image: convert to PNG/JPEG/WebP/BMP/ICO, rotate/flip/grayscale, resize with live preview, copy, palette, image info, QR, reverse search, or ZIP every image on the page.",
+  "permissions": [
+    "contextMenus",
+    "activeTab",
+    "scripting",
+    "storage",
+    "clipboardWrite"
+  ],
+  "host_permissions": [
+    "<all_urls>"
+  ],
   "background": {
     "service_worker": "background.js"
   },
   "content_scripts": [
     {
-      "matches": ["<all_urls>"],
-      "js": ["content.js"],
+      "matches": [
+        "<all_urls>"
+      ],
+      "js": [
+        "content.js"
+      ],
       "all_frames": true,
       "run_at": "document_idle"
     }
@@ -20,5 +32,23 @@
     "16": "icons/icon16.png",
     "48": "icons/icon48.png",
     "128": "icons/icon128.png"
+  },
+  "options_ui": {
+    "page": "options.html",
+    "open_in_tab": false
+  },
+  "commands": {
+    "quick-save": {
+      "suggested_key": {
+        "default": "Alt+Shift+S"
+      },
+      "description": "Save the hovered image in your last used format"
+    },
+    "toggle-preview": {
+      "suggested_key": {
+        "default": "Alt+Shift+P"
+      },
+      "description": "Toggle hover preview"
+    }
   }
 }

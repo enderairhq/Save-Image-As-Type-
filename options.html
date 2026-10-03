@@ -1,0 +1,34 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Save Image As Type · Settings</title>
+<style>
+  *{box-sizing:border-box;font-family:system-ui,-apple-system,"Segoe UI",sans-serif}
+  body{margin:0;padding:22px;width:420px;background:linear-gradient(160deg,#1c1c36,#12121f);color:#eef}
+  h1{margin:0 0 18px;font-size:18px}
+  label{display:block;margin:16px 0 6px;font-size:11px;letter-spacing:1.2px;text-transform:uppercase;color:#8d8db0}
+  input[type=text],input[type=number]{width:100%;padding:10px;border-radius:10px;border:1px solid rgba(255,255,255,.08);background:#25253f;color:#fff;font-size:14px;outline:none}
+  input:focus{border-color:#6a5cff}
+  .row{display:flex;align-items:center;gap:10px;font-size:14px}
+  .hint{margin-top:6px;font-size:12px;color:#9fa0c8;line-height:1.5}
+  code{background:#25253f;padding:1px 5px;border-radius:5px}
+  .ex{margin-top:6px;font:13px ui-monospace,monospace;color:#00b4d8;word-break:break-all}
+  .foot{display:flex;justify-content:space-between;align-items:center;margin-top:22px}
+  button{padding:10px 16px;border:none;border-radius:10px;background:#25253f;color:#bbc;cursor:pointer;font-size:13px}
+  button:hover{filter:brightness(1.3)}
+  #ok{color:#4ade80;font-size:13px;opacity:0;transition:.3s}
+  #ok.on{opacity:1}
+</style>
+<h1>⚙️ Save Image As Type</h1>
+
+<div class="row"><input type="checkbox" id="preview"><span>Show hover preview on images</span></div>
+
+<label for="delay">Preview delay (ms)</label>
+<input type="number" id="delay" min="0" max="3000" step="50">
+
+<label for="template">File name template</label>
+<input type="text" id="template" spellcheck="false">
+<div class="hint">Tokens: <code>{name}</code> <code>{suffix}</code> <code>{domain}</code> <code>{date}</code> <code>{time}</code> <code>{w}</code> <code>{h}</code></div>
+<div class="ex" id="ex"></div>
+
+<div class="foot"><button id="reset">Reset to defaults</button><span id="ok">Saved ✓</span></div>
+<script src="options.js"></script>

@@ -1,13 +1,16 @@
 (() => {
-  if (window.__sitLoaded) return;
-  window.__sitLoaded = true;
+  if (window.__sitAlive && window.__sitAlive()) return;
+  window.__sitAlive = () => !!(chrome.runtime && chrome.runtime.id);
 
   const EXT = { png: "png", jpeg: "jpg", webp: "webp", bmp: "bmp", ico: "ico" };
   const MIME = { png: "image/png", jpeg: "image/jpeg", webp: "image/webp" };
-  const state = { preview: true, last: { format: "png", quality: 0.92 } };
+  const MAX_DIM = 16384;
+  const state = { preview: true, delay: 600, template: "{name}{suffix}", last: { format: "png", quality: 0.92 } };
 
-  chrome.storage.sync.get({ preview: true, last: state.last }, (v) => Object.assign(state, v));
-  chrome.storage.onChanged.addListener((c) => { if (c.preview) state.preview = c.preview.newValue; });
+  chrome.storage.sync.get({ ...state }, (v) => Object.assign(state, v));
+  chrome.storage.onChanged.addListener((c) => { for (const k in c) if (k in state) state[k] = c[k].newValue; });
+
+  let hoverImg = null;
 
   chrome.runtime.onMessage.addListener((m) => {
     const run = {
@@ -17,10 +20,16 @@
       copyUrl: () => copyText(m.imageUrl, "Image URL copied"),
       copyBase64: () => copyBase64(m.imageUrl),
       palette: () => paletteModal(m.imageUrl),
+      info: () => infoModal(m.imageUrl),
       qr: () => saveQR(m.imageUrl),
-      bulk: () => bulkZip()
+      bulk: () => bulkZip(m.format),
+      quickSave: () => {
+        if (!hoverImg) return window === window.top ? toast("👆 Hover an image first") : null;
+        return convert(hoverImg.currentSrc || hoverImg.src, state.last.format);
+      }
     }[m.action];
-    if (run) run().catch((e) => toast(`❌ ${e && e.message ? e.message : "Something went wrong"}`));
+    if (!run) return;
+    Promise.resolve().then(run).catch((e) => toast(`❌ ${e && e.message ? e.message : "Something went wrong"}`));
   });
 
   const CSS = `
@@ -34,7 +43,7 @@
     .backdrop{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;background:rgba(5,5,15,.62);backdrop-filter:blur(6px);pointer-events:auto;animation:fade .2s}
     @keyframes fade{from{opacity:0}}
     @keyframes pop{from{opacity:0;transform:scale(.94) translateY(8px)}}
-    .card{width:380px;max-width:92vw;max-height:92vh;overflow:auto;padding:22px;border-radius:20px;color:#eef;background:linear-gradient(160deg,#1c1c36,#12121f);border:1px solid rgba(255,255,255,.08);box-shadow:0 20px 70px rgba(0,0,0,.65);animation:pop .25s cubic-bezier(.2,.9,.3,1.2)}
+    .card{width:390px;max-width:92vw;max-height:92vh;overflow:auto;padding:22px;border-radius:20px;color:#eef;background:linear-gradient(160deg,#1c1c36,#12121f);border:1px solid rgba(255,255,255,.08);box-shadow:0 20px 70px rgba(0,0,0,.65);animation:pop .25s cubic-bezier(.2,.9,.3,1.2)}
     h2{margin:0 0 16px;font-size:17px;text-align:center;font-weight:800}
     label,.lbl{display:block;margin:12px 0 6px;font-size:11px;letter-spacing:1.2px;text-transform:uppercase;color:#8d8db0}
     select,input[type=number]{width:100%;padding:10px;border-radius:10px;border:1px solid rgba(255,255,255,.07);background:#25253f;color:#fff;font-size:14px;outline:none}
@@ -57,6 +66,9 @@
     .sw{display:grid;grid-template-columns:repeat(3,1fr);gap:10px}
     .sw button{height:78px;border:none;border-radius:14px;cursor:pointer;display:flex;align-items:flex-end;justify-content:center;padding:0 0 8px;font:700 12px ui-monospace,monospace;box-shadow:inset 0 0 0 1px rgba(255,255,255,.1);transition:.15s}
     .sw button:hover{transform:translateY(-3px)}
+    .kv{display:grid;grid-template-columns:auto 1fr;gap:9px 16px;font-size:13px}
+    .kv b{color:#8d8db0;font-weight:600}
+    .kv span{word-break:break-all;color:#eef}
     .prev{position:fixed;top:50%;left:50%;transform:translate(-50%,-50%) scale(.92);max-width:80vw;max-height:80vh;padding:12px;border-radius:16px;background:rgba(10,10,20,.92);box-shadow:0 12px 60px rgba(0,0,0,.7);opacity:0;transition:.2s}
     .prev.in{opacity:1;transform:translate(-50%,-50%)}
     .prev img{display:block;max-width:76vw;max-height:72vh;object-fit:contain;border-radius:10px}
@@ -108,6 +120,24 @@
     if (!hold) b._t = setTimeout(() => { b.classList.remove("in"); setTimeout(() => b.remove(), 350); }, 2600);
   }
 
+  function modal(card) {
+    const r = ui();
+    r.querySelector(".backdrop")?.remove();
+    const bd = el("div", "backdrop");
+    bd.append(card);
+    const close = () => { document.removeEventListener("keydown", onKey, true); bd.remove(); bd.onClose && bd.onClose(); };
+    const onKey = (e) => {
+      const t = e.composedPath()[0];
+      if (e.key === "Escape") { e.stopPropagation(); close(); }
+      else if (e.key === "Enter" && bd.onEnter && t && t.tagName !== "SELECT" && t.tagName !== "BUTTON") { e.stopPropagation(); bd.onEnter(); }
+    };
+    document.addEventListener("keydown", onKey, true);
+    bd.onclick = (e) => { if (e.target === bd) close(); };
+    bd.close = close;
+    r.append(bd);
+    return bd;
+  }
+
   async function getBlob(url) {
     try {
       const r = await fetch(url);
@@ -123,34 +153,52 @@
 
   async function loadSource(url) {
     const blob = await getBlob(url);
-    if (blob.type.includes("svg")) {
-      const u = URL.createObjectURL(blob);
-      try {
-        const img = new Image();
-        img.src = u;
-        await img.decode();
-        const w = img.naturalWidth || 512;
-        const h = img.naturalHeight || Math.round(w * 0.75);
-        const c = document.createElement("canvas");
-        c.width = w; c.height = h;
-        c.getContext("2d").drawImage(img, 0, 0, w, h);
-        return c;
-      } finally { URL.revokeObjectURL(u); }
-    }
-    const bmp = await createImageBitmap(blob);
     const c = document.createElement("canvas");
-    c.width = bmp.width; c.height = bmp.height;
-    c.getContext("2d").drawImage(bmp, 0, 0);
-    bmp.close();
+    try {
+      if (blob.type.includes("svg")) {
+        const u = URL.createObjectURL(blob);
+        try {
+          const img = new Image();
+          img.src = u;
+          await img.decode();
+          c.width = img.naturalWidth || 512;
+          c.height = img.naturalHeight || Math.round(c.width * 0.75);
+          c.getContext("2d").drawImage(img, 0, 0, c.width, c.height);
+        } finally { URL.revokeObjectURL(u); }
+      } else {
+        const bmp = await createImageBitmap(blob);
+        c.width = bmp.width; c.height = bmp.height;
+        c.getContext("2d").drawImage(bmp, 0, 0);
+        bmp.close();
+      }
+    } catch { throw new Error("Couldn't decode that image"); }
+    c.origSize = blob.size;
+    c.origType = blob.type;
     return c;
   }
 
-  const toBlob = (canvas, type, q) => new Promise((res, rej) => canvas.toBlob((b) => (b ? res(b) : rej(new Error("Encoding failed"))), type, q));
+  const toBlob = (canvas, type, q) => new Promise((res, rej) => canvas.toBlob((b) => (b ? res(b) : rej(new Error("Encoding failed (too large?)"))), type, q));
+
+  function transform(src, { rot = 0, fx = false, fy = false, gray = false } = {}) {
+    if (!rot && !fx && !fy && !gray) return src;
+    const swap = rot % 180 !== 0;
+    const c = document.createElement("canvas");
+    c.width = swap ? src.height : src.width;
+    c.height = swap ? src.width : src.height;
+    const x = c.getContext("2d");
+    if (gray) x.filter = "grayscale(1)";
+    x.translate(c.width / 2, c.height / 2);
+    x.rotate((rot * Math.PI) / 180);
+    x.scale(fx ? -1 : 1, fy ? -1 : 1);
+    x.drawImage(src, -src.width / 2, -src.height / 2);
+    c.origSize = src.origSize;
+    return c;
+  }
 
   async function render(src, { format, width, height, quality = 0.92 }) {
     if (format === "ico") return encodeICO(src);
-    const w = Math.max(1, Math.round(width || src.width));
-    const h = Math.max(1, Math.round(height || src.height));
+    const w = Math.min(MAX_DIM, Math.max(1, Math.round(width || src.width)));
+    const h = Math.min(MAX_DIM, Math.max(1, Math.round(height || src.height)));
     const c = document.createElement("canvas");
     c.width = w; c.height = h;
     const x = c.getContext("2d", { willReadFrequently: format === "bmp" });
@@ -244,13 +292,27 @@
     return new Blob([...parts, ...central, end.buffer], { type: "application/zip" });
   }
 
-  function fileName(url, ext, suffix = "") {
+  const pad2 = (n) => String(n).padStart(2, "0");
+
+  function fileName(url, ext, o = {}) {
     let raw = "image";
     if (!url.startsWith("data:")) {
       try { raw = decodeURIComponent(new URL(url).pathname.split("/").pop()); } catch { raw = url.split("/").pop().split("?")[0]; }
     }
-    const base = raw.replace(/\.[^.]+$/, "").replace(/[\\/:*?"<>|]+/g, "_").trim().slice(0, 80) || "image";
-    return `${base}${suffix}.${ext}`;
+    const d = new Date();
+    const map = {
+      name: raw.replace(/\.[^.]+$/, "").trim().slice(0, 80) || "image",
+      suffix: o.suffix || "",
+      domain: location.hostname.replace(/^www\./, "") || "local",
+      date: `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`,
+      time: `${pad2(d.getHours())}-${pad2(d.getMinutes())}-${pad2(d.getSeconds())}`,
+      w: o.w != null ? o.w : "",
+      h: o.h != null ? o.h : ""
+    };
+    const base = (state.template || "{name}{suffix}")
+      .replace(/\{(\w+)\}/g, (m, k) => (k in map ? map[k] : m))
+      .replace(/[\\/:*?"<>|]+/g, "_").trim().slice(0, 150) || "image";
+    return `${base}.${ext}`;
   }
 
   function save(blob, name) {
@@ -263,12 +325,13 @@
   }
 
   const fmtSize = (n) => (n < 1024 ? `${n} B` : n < 1048576 ? `${(n / 1024).toFixed(1)} KB` : `${(n / 1048576).toFixed(2)} MB`);
+  const gcd = (a, b) => (b ? gcd(b, a % b) : a);
 
   async function convert(url, format) {
     toast("⏳ Converting…");
     const src = await loadSource(url);
     const blob = await render(src, { format, quality: state.last.quality });
-    const name = fileName(url, EXT[format]);
+    const name = fileName(url, EXT[format], { w: src.width, h: src.height });
     save(blob, name);
     toast(`✅ Saved ${name} · ${fmtSize(blob.size)}`);
   }
@@ -279,8 +342,7 @@
   }
 
   async function copyImage(url) {
-    const src = await loadSource(url);
-    const png = await render(src, { format: "png" });
+    const png = loadSource(url).then((s) => render(s, { format: "png" }));
     await navigator.clipboard.write([new ClipboardItem({ "image/png": png })]);
     bar("✅  COPIED TO CLIPBOARD");
   }
@@ -307,7 +369,7 @@
     const bin = atob(r.data);
     const u = new Uint8Array(bin.length);
     for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i);
-    save(new Blob([u], { type: "image/png" }), fileName(url, "png", "-qrcode"));
+    save(new Blob([u], { type: "image/png" }), fileName(url, "png", { suffix: "-qrcode" }));
     toast("✅ QR code saved");
   }
 
@@ -340,9 +402,6 @@
     toast("🎨 Reading colors…");
     const cols = palette(await loadSource(url));
     if (!cols.length) throw new Error("No colors found");
-    const r = ui();
-    r.querySelector(".backdrop")?.remove();
-    const bd = el("div", "backdrop");
     const card = el("div", "card");
     card.append(el("h2", null, "🎨 Color Palette"));
     const grid = el("div", "sw");
@@ -351,129 +410,181 @@
       const b = el("button", null, hex.toUpperCase());
       b.style.background = hex;
       b.style.color = lum > 150 ? "#111" : "#fff";
-      b.onclick = () => copyText(hex.toUpperCase(), `${hex.toUpperCase()} copied`);
+      b.onclick = () => copyText(hex.toUpperCase(), `${hex.toUpperCase()} copied`).catch(() => toast("❌ Clipboard blocked"));
       grid.append(b);
     }
-    card.append(grid);
     const row = el("div", "row");
     const all = el("button", "btn go", "Copy all");
-    all.onclick = () => copyText(cols.map((c) => c.toUpperCase()).join(", "), "Palette copied");
+    all.onclick = () => copyText(cols.map((c) => c.toUpperCase()).join(", "), "Palette copied").catch(() => toast("❌ Clipboard blocked"));
     const close = el("button", "btn", "Close");
-    close.onclick = () => bd.remove();
     row.append(close, all);
-    card.append(row);
-    bd.append(card);
-    bd.onclick = (e) => { if (e.target === bd) bd.remove(); };
-    r.append(bd);
+    card.append(grid, row);
+    const bd = modal(card);
+    close.onclick = bd.close;
+  }
+
+  async function infoModal(url) {
+    toast("ℹ️ Reading image…");
+    const src = await loadSource(url);
+    const g = gcd(src.width, src.height);
+    let host = "inline";
+    try { host = new URL(url).hostname || "inline"; } catch {}
+    const rows = [
+      ["Dimensions", `${src.width} × ${src.height} px`],
+      ["Aspect", `${src.width / g}:${src.height / g}`],
+      ["Megapixels", `${((src.width * src.height) / 1e6).toFixed(2)} MP`],
+      ["File size", fmtSize(src.origSize)],
+      ["Type", src.origType || "unknown"],
+      ["Source", host]
+    ];
+    const card = el("div", "card");
+    card.append(el("h2", null, "ℹ️ Image info"));
+    const kv = el("div", "kv");
+    for (const [k, v] of rows) kv.append(el("b", null, k), el("span", null, v));
+    const row = el("div", "row");
+    const close = el("button", "btn", "Close");
+    const cp = el("button", "btn go", "Copy URL");
+    cp.onclick = () => copyText(url, "Image URL copied").catch(() => toast("❌ Clipboard blocked"));
+    row.append(close, cp);
+    card.append(kv, row);
+    const bd = modal(card);
+    close.onclick = bd.close;
   }
 
   async function optionsModal(url) {
     toast("⏳ Loading image…");
     const src = await loadSource(url);
-    const r = ui();
-    r.querySelector(".toast")?.remove();
-    r.querySelector(".backdrop")?.remove();
+    ui().querySelector(".toast")?.remove();
 
-    const bd = el("div", "backdrop");
-    bd.innerHTML = `
-      <div class="card">
-        <h2>🎛️ Save with options</h2>
-        <label>Format</label>
-        <select class="fmt">
-          <option value="png">PNG (lossless)</option>
-          <option value="jpeg">JPEG (smaller)</option>
-          <option value="webp">WebP (modern)</option>
-          <option value="bmp">BMP (raw)</option>
-          <option value="ico">ICO (multi-size icon)</option>
-        </select>
-        <div class="qrow"><label>Quality · <b class="qv"></b></label><input class="q" type="range" min="10" max="100" step="1"></div>
-        <div class="srow">
-          <label>Size</label>
-          <div class="chips">
-            <button class="chip" data-s="1">100%</button><button class="chip" data-s="0.75">75%</button>
-            <button class="chip" data-s="0.5">50%</button><button class="chip" data-s="0.25">25%</button>
-          </div>
-          <div class="dims" style="margin-top:8px"><input class="w" type="number" min="1" max="16384"><span>×</span><input class="h" type="number" min="1" max="16384"></div>
-          <label class="lock"><input class="lk" type="checkbox" checked> Lock aspect ratio</label>
+    const card = el("div", "card");
+    card.innerHTML = `
+      <h2>🎛️ Edit &amp; save</h2>
+      <label>Format</label>
+      <select class="fmt">
+        <option value="png">PNG (lossless)</option>
+        <option value="jpeg">JPEG (smaller)</option>
+        <option value="webp">WebP (modern)</option>
+        <option value="bmp">BMP (raw)</option>
+        <option value="ico">ICO (multi-size icon)</option>
+      </select>
+      <div class="qrow"><label>Quality · <b class="qv"></b></label><input class="q" type="range" min="10" max="100" step="1"></div>
+      <label>Transform</label>
+      <div class="chips tf">
+        <button class="chip" data-t="ccw" title="Rotate left">⟲</button><button class="chip" data-t="cw" title="Rotate right">⟳</button>
+        <button class="chip" data-t="fx" title="Flip horizontal">⇋</button><button class="chip" data-t="fy" title="Flip vertical">⇅</button>
+        <button class="chip" data-t="gray" title="Grayscale">◐</button>
+      </div>
+      <div class="srow">
+        <label>Size</label>
+        <div class="chips sz">
+          <button class="chip" data-s="1">100%</button><button class="chip" data-s="0.75">75%</button>
+          <button class="chip" data-s="0.5">50%</button><button class="chip" data-s="0.25">25%</button>
         </div>
-        <div class="thumb"><img></div>
-        <div class="info"></div>
-        <div class="row"><button class="btn cancel">Cancel</button><button class="btn go save">Save</button></div>
-      </div>`;
-    r.append(bd);
+        <div class="dims" style="margin-top:8px"><input class="w" type="number" min="1" max="${MAX_DIM}"><span>×</span><input class="h" type="number" min="1" max="${MAX_DIM}"></div>
+        <label class="lock"><input class="lk" type="checkbox" checked> Lock aspect ratio</label>
+      </div>
+      <div class="thumb"><img></div>
+      <div class="info"></div>
+      <div class="row"><button class="btn cancel">Cancel</button><button class="btn go save">Save</button></div>`;
+    const bd = modal(card);
 
-    const $ = (s) => bd.querySelector(s);
+    const $ = (s) => card.querySelector(s);
     const fmt = $(".fmt"), q = $(".q"), qv = $(".qv"), wI = $(".w"), hI = $(".h"), lk = $(".lk"), info = $(".info"), img = $(".thumb img");
-    const ratio = src.width / src.height;
-    let w = src.width, h = src.height, blob = null, thumbUrl = null, timer = null, seq = 0;
+    const sizeChips = [...card.querySelectorAll(".sz .chip")];
+    const tfChips = [...card.querySelectorAll(".tf .chip")];
+
+    const tf = { rot: 0, fx: false, fy: false, gray: false };
+    let base = src, ratio = src.width / src.height;
+    let w = base.width, h = base.height, blob = null, thumbUrl = null, timer = null, seq = 0;
 
     fmt.value = state.last.format;
     q.value = Math.round(state.last.quality * 100);
 
-    const chips = [...bd.querySelectorAll(".chip")];
+    const edited = () => !!(tf.rot || tf.fx || tf.fy || tf.gray);
+
     const sync = () => {
       wI.value = w; hI.value = h;
       qv.textContent = `${q.value}%`;
       const f = fmt.value;
       $(".qrow").style.display = f === "jpeg" || f === "webp" ? "" : "none";
       $(".srow").style.display = f === "ico" ? "none" : "";
-      chips.forEach((c) => c.classList.toggle("on", Math.round(src.width * c.dataset.s) === w && Math.round(src.height * c.dataset.s) === h));
+      sizeChips.forEach((c) => c.classList.toggle("on", Math.round(base.width * c.dataset.s) === w && Math.round(base.height * c.dataset.s) === h));
+      tfChips.forEach((c) => {
+        const t = c.dataset.t;
+        c.classList.toggle("on", (t === "fx" && tf.fx) || (t === "fy" && tf.fy) || (t === "gray" && tf.gray));
+      });
     };
 
     const refresh = () => {
       clearTimeout(timer);
+      blob = null;
       timer = setTimeout(async () => {
         const my = ++seq;
         info.textContent = "…";
         try {
-          const b = await render(src, { format: fmt.value, width: w, height: h, quality: q.value / 100 });
+          const f = fmt.value;
+          const b = await render(base, { format: f, width: w, height: h, quality: q.value / 100 });
+          if (my !== seq) return;
+          const shown = f === "bmp" || f === "ico" ? await render(base, { format: "png", width: Math.min(w, 320), height: Math.round(Math.min(w, 320) / ratio) }) : b;
           if (my !== seq) return;
           blob = b;
           if (thumbUrl) URL.revokeObjectURL(thumbUrl);
-          thumbUrl = fmt.value === "bmp" || fmt.value === "ico" ? null : URL.createObjectURL(b);
-          img.src = thumbUrl || url;
-          info.textContent = fmt.value === "ico" ? `16–256 px · ${fmtSize(b.size)}` : `${src.width}×${src.height} → ${w}×${h} · ${fmtSize(b.size)}`;
-        } catch (e) { if (my === seq) info.textContent = "Preview failed"; }
+          thumbUrl = URL.createObjectURL(shown);
+          img.src = thumbUrl;
+          const delta = src.origSize ? ` (${b.size <= src.origSize ? "−" : "+"}${Math.abs(Math.round((1 - b.size / src.origSize) * 100))}%)` : "";
+          info.textContent = f === "ico" ? `16–256 px · ${fmtSize(b.size)}` : `${base.width}×${base.height} → ${w}×${h} · ${fmtSize(b.size)}${delta}`;
+        } catch (e) { if (my === seq) info.textContent = e.message || "Preview failed"; }
       }, 150);
     };
 
-    const close = () => { clearTimeout(timer); if (thumbUrl) URL.revokeObjectURL(thumbUrl); document.removeEventListener("keydown", onKey, true); bd.remove(); };
-    const onKey = (e) => {
-      if (e.key === "Escape") { e.stopPropagation(); close(); }
-      if (e.key === "Enter" && e.target !== fmt) { e.stopPropagation(); $(".save").click(); }
+    const reset = () => {
+      base = transform(src, tf);
+      ratio = base.width / base.height;
+      w = base.width; h = base.height;
+      sync(); refresh();
     };
-    document.addEventListener("keydown", onKey, true);
 
-    chips.forEach((c) => c.onclick = () => {
-      w = Math.max(1, Math.round(src.width * c.dataset.s));
-      h = Math.max(1, Math.round(src.height * c.dataset.s));
+    bd.onClose = () => { clearTimeout(timer); if (thumbUrl) URL.revokeObjectURL(thumbUrl); };
+
+    sizeChips.forEach((c) => c.onclick = () => {
+      w = Math.max(1, Math.round(base.width * c.dataset.s));
+      h = Math.max(1, Math.round(base.height * c.dataset.s));
       sync(); refresh();
     });
-    wI.oninput = () => { w = Math.max(1, +wI.value || 1); if (lk.checked) { h = Math.max(1, Math.round(w / ratio)); hI.value = h; } chips.forEach((c) => c.classList.remove("on")); refresh(); };
-    hI.oninput = () => { h = Math.max(1, +hI.value || 1); if (lk.checked) { w = Math.max(1, Math.round(h * ratio)); wI.value = w; } chips.forEach((c) => c.classList.remove("on")); refresh(); };
+    tfChips.forEach((c) => c.onclick = () => {
+      const t = c.dataset.t;
+      if (t === "cw") tf.rot = (tf.rot + 90) % 360;
+      else if (t === "ccw") tf.rot = (tf.rot + 270) % 360;
+      else tf[t] = !tf[t];
+      reset();
+    });
+    wI.oninput = () => { w = Math.min(MAX_DIM, Math.max(1, +wI.value || 1)); if (lk.checked) { h = Math.max(1, Math.round(w / ratio)); hI.value = h; } sizeChips.forEach((c) => c.classList.remove("on")); refresh(); };
+    hI.oninput = () => { h = Math.min(MAX_DIM, Math.max(1, +hI.value || 1)); if (lk.checked) { w = Math.max(1, Math.round(h * ratio)); wI.value = w; } sizeChips.forEach((c) => c.classList.remove("on")); refresh(); };
     q.oninput = () => { qv.textContent = `${q.value}%`; refresh(); };
     fmt.onchange = () => { sync(); refresh(); };
-    $(".cancel").onclick = close;
-    bd.onclick = (e) => { if (e.target === bd) close(); };
+    $(".cancel").onclick = bd.close;
 
-    $(".save").onclick = async () => {
+    const doSave = async () => {
       try {
         const f = fmt.value;
-        const out = blob || await render(src, { format: f, width: w, height: h, quality: q.value / 100 });
-        const resized = f !== "ico" && (w !== src.width || h !== src.height);
-        const name = fileName(url, EXT[f], resized ? `-${w}x${h}` : "");
+        const out = blob || await render(base, { format: f, width: w, height: h, quality: q.value / 100 });
+        const resized = f !== "ico" && (w !== base.width || h !== base.height);
+        const suffix = (edited() ? "-edited" : "") + (resized ? `-${w}x${h}` : "");
+        const name = fileName(url, EXT[f], { suffix, w: f === "ico" ? 256 : w, h: f === "ico" ? 256 : h });
         save(out, name);
         state.last = { format: f, quality: q.value / 100 };
         chrome.storage.sync.set({ last: state.last });
-        close();
+        bd.close();
         toast(`✅ Saved ${name} · ${fmtSize(out.size)}`);
       } catch (e) { toast(`❌ ${e.message}`); }
     };
+    $(".save").onclick = doSave;
+    bd.onEnter = doSave;
 
     sync(); refresh();
   }
 
-  async function bulkZip() {
+  async function bulkZip(format = "original") {
     const seen = new Set();
     const urls = [...document.images]
       .filter((i) => i.naturalWidth > 80 && i.naturalHeight > 80)
@@ -489,14 +600,26 @@
       while (next < urls.length) {
         const url = urls[next++];
         try {
-          const blob = await getBlob(url);
-          const sub = (blob.type.split("/")[1] || "png").replace("jpeg", "jpg").replace(/\+.*/, "");
-          let name = fileName(url, sub), n = 1;
-          while (names.has(name)) name = fileName(url, sub, `-${++n}`);
+          let data, ext;
+          if (format === "original") {
+            const blob = await getBlob(url);
+            const fromType = blob.type.startsWith("image/") ? blob.type.split("/")[1].replace("jpeg", "jpg").replace(/\+.*/, "") : "";
+            const fromUrl = (url.split("?")[0].match(/\.([a-z0-9]{2,4})$/i) || [])[1];
+            ext = fromType || (fromUrl ? fromUrl.toLowerCase() : "png");
+            data = new Uint8Array(await blob.arrayBuffer());
+          } else {
+            const src = await loadSource(url);
+            const out = await render(src, { format, quality: state.last.quality });
+            ext = EXT[format];
+            data = new Uint8Array(await out.arrayBuffer());
+          }
+          const first = fileName(url, ext);
+          let name = first, n = 1;
+          while (names.has(name)) name = first.replace(/(\.[^.]+)$/, `-${++n}$1`);
           names.add(name);
-          files.push({ name, data: new Uint8Array(await blob.arrayBuffer()) });
+          files.push({ name, data });
         } catch {}
-        bar(`⏳  FETCHING ${++done} / ${urls.length}`, done / urls.length, true);
+        bar(`⏳  PROCESSING ${++done} / ${urls.length}`, done / urls.length, true);
       }
     };
     await Promise.all([worker(), worker(), worker(), worker()]);
@@ -509,10 +632,17 @@
 
   let prevEl = null, prevTimer = null;
 
+  const hidePreview = () => {
+    clearTimeout(prevTimer);
+    prevEl?.remove();
+    prevEl = null;
+  };
+
   document.addEventListener("mouseover", (e) => {
-    if (!state.preview) return;
     const img = e.target instanceof Element ? e.target.closest("img") : null;
-    if (!img || img.naturalWidth < 80 || img.id === "__sit-host__") return;
+    hoverImg = img && img.id !== "__sit-host__" ? img : null;
+    if (!state.preview || !img || img.naturalWidth < 80) return;
+    if (root && root.querySelector(".backdrop")) return;
     clearTimeout(prevTimer);
     prevTimer = setTimeout(() => {
       prevEl?.remove();
@@ -523,13 +653,16 @@
       ui().append(card);
       prevEl = card;
       requestAnimationFrame(() => card.classList.add("in"));
-    }, 600);
+    }, state.delay);
   });
 
   document.addEventListener("mouseout", (e) => {
     if (!(e.target instanceof Element) || !e.target.closest("img")) return;
-    clearTimeout(prevTimer);
-    prevEl?.remove();
-    prevEl = null;
+    hoverImg = null;
+    hidePreview();
   });
+
+  document.addEventListener("mousedown", hidePreview, true);
+  document.addEventListener("contextmenu", hidePreview, true);
+  window.addEventListener("scroll", hidePreview, true);
 })();
