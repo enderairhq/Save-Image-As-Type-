@@ -2,10 +2,10 @@
 
 # 🖼️ Save Image As Type
 
-**The ultimate right-click image tool for Edge & Chrome.**  
-Convert formats, resize, copy, QR code, reverse search, and bulk download — all from one extension.
+**The ultimate right-click image toolkit for Edge & Chrome.**
+Convert, resize with live preview, copy, grab palettes, QR, reverse search, and ZIP a whole page of images.
 
-![Version](https://img.shields.io/badge/version-2.0-blue)
+![Version](https://img.shields.io/badge/version-3.0-6a5cff)
 ![Manifest](https://img.shields.io/badge/manifest-v3-green)
 ![License](https://img.shields.io/badge/license-MIT-purple)
 
@@ -17,77 +17,67 @@ Convert formats, resize, copy, QR code, reverse search, and bulk download — al
 
 | Feature | Description |
 |---|---|
-| 🖼️ **Format Conversion** | Save any image as PNG, JPEG, WebP, or BMP |
-| 📐 **Resize Before Saving** | Pick 100%, 75%, 50%, or 25% before downloading |
-| 📋 **Copy to Clipboard** | One click — animated top bar confirms it |
-| 📱 **QR Code Generator** | Encodes the image URL into a downloadable QR PNG |
-| 🔍 **Reverse Image Search** | Search instantly on Google Lens, Bing, or TinEye |
-| 📦 **Bulk Download** | Download every image on the page at once |
-| 👁️ **Hover Preview** | Hover any image for a fullscreen preview + dimensions |
+| 💾 **Format Conversion** | PNG, JPEG, WebP, BMP, and multi-size ICO (16–256 px) |
+| 🎛️ **Save with Options** | Format, quality slider, preset or custom size with aspect lock, live thumbnail and exact file size before you save |
+| 📋 **Copy** | Image to clipboard, image URL, or Base64 data URL |
+| 🎨 **Color Palette** | Pull the dominant colors, click a swatch to copy its hex |
+| 📱 **QR Code** | Encodes the image URL into a downloadable PNG |
+| 🔍 **Reverse Search** | Google Lens, Bing, TinEye, Yandex |
+| 📦 **ZIP All Images** | Every image on the page in one ZIP, fetched in parallel with a progress bar |
+| 👁️ **Hover Preview** | Full-size preview with dimensions, toggle from the right-click menu |
+
+### What's new in 3.0
+
+- Cross-origin images now convert instead of falling back to the original file
+- Real BMP output (browsers silently produce PNG for `image/bmp`)
+- SVG support, iframe support, remembers your last format and quality
+- UI lives in an isolated shadow DOM so page CSS can't break it
+- No more duplicate actions after repeated clicks
+- Dropped the unneeded `tabs` permission
 
 ---
 
 ## 🚀 Install (Manual)
 
-> No store listing yet — install it in 30 seconds:
-
-1. **Download** this repo → click `Code` → `Download ZIP`
-2. **Extract** the ZIP folder
-3. Open **Edge** → go to `edge://extensions/` &nbsp;|&nbsp; or **Chrome** → `chrome://extensions/`
-4. Toggle on **Developer mode** (top right)
-5. Click **Load unpacked** → select the extracted folder
-6. Done! Right-click any image to see the menu ✅
+1. **Download** this repo → `Code` → `Download ZIP`, then extract
+2. Open `edge://extensions/` or `chrome://extensions/`
+3. Turn on **Developer mode**
+4. **Load unpacked** → select the extracted folder
+5. Right-click any image ✅
 
 ---
 
-## 📋 How to Use
+## 📋 Menu
 
-**Right-click any image:**
+**Right-click an image**
 ```
-Save image as type  ▶  →  PNG / JPEG / WebP / BMP
-📐 Save with resize...    →  Opens format + size picker
-📱 Save as QR Code (PNG)  →  Auto-downloads QR as PNG
-📋 Copy image to clipboard →  Copies + shows top bar
-🔍 Search image on...   ▶  →  Google Lens / Bing / TinEye
-```
-
-**Right-click anywhere on page:**
-```
-📦 Download all images on page  →  Bulk downloads everything
+💾 Save image as type ▶ PNG / JPEG / WebP / BMP / ICO
+🎛️ Save with options…
+📋 Copy ▶ Image / URL / Base64
+🎨 Extract color palette
+📱 Save as QR code
+🔍 Search image on… ▶ Google Lens / Bing / TinEye / Yandex
 ```
 
-**Hover over any image:**
+**Right-click the page**
 ```
-👁️ Full-size preview appears with image dimensions
+📦 Download all images (ZIP)
+👁️ Hover preview (toggle)
 ```
 
 ---
 
-## 🗂️ File Structure
+## 🗂️ Structure
 
 ```
-save-image-as-type/
-├── manifest.json      # Extension config (Manifest V3)
-├── background.js      # Context menu setup & click handling
-├── content.js         # All features: convert, QR, copy, preview, bulk
-├── icons/
-│   ├── icon16.png
-│   ├── icon48.png
-│   └── icon128.png
-└── README.md
+├── manifest.json   # Manifest V3 config
+├── background.js   # Context menus, routing, CORS-free image fetching
+├── content.js      # Encoders (BMP/ICO/ZIP), UI, palette, preview
+└── icons/
 ```
-
----
-
-## 🛠️ Built With
-
-- Manifest V3
-- Canvas API (image conversion & resizing)
-- Clipboard API (copy to clipboard)
-- [api.qrserver.com](https://api.qrserver.com) (QR code generation)
 
 ---
 
 ## 📄 License
 
-MIT — free to use, modify, and distribute.
+MIT
